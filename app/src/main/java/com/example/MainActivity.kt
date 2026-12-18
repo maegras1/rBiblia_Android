@@ -7,8 +7,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
@@ -92,6 +95,13 @@ class MainActivity : ComponentActivity() {
             ) {
                 BibleApp(viewModel = viewModel, updateService = updateService)
             }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (::updateService.isInitialized) {
+            updateService.cancel()
         }
     }
 }
@@ -200,6 +210,7 @@ fun BibleApp(viewModel: BibleViewModel, updateService: GitHubUpdateService) {
         ) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Scaffold(
+                    contentWindowInsets = WindowInsets.safeDrawing,
                     topBar = {
                         BibleTopAppBar(
                             currentLanguage = uiState.appLanguage,
@@ -248,28 +259,23 @@ fun BibleApp(viewModel: BibleViewModel, updateService: GitHubUpdateService) {
                 highlightedVerse = uiState.highlightedVerse,
                 verseHighlights = uiState.verseHighlights,
                 partialHighlights = uiState.partialHighlights,
-                activeFragmentVerse = uiState.activeFragmentVerse,
-                onSetPartialHighlight = { verseNum, startIdx, endIdx, hex, name ->
-                    viewModel.setPartialVerseHighlight(verseNum, startIdx, endIdx, hex, name)
+                parallelVerseHighlights = uiState.parallelVerseHighlights,
+                parallelPartialHighlights = uiState.parallelPartialHighlights,
+                onSetPartialHighlightsBatch = { slices, hex, name ->
+                    viewModel.setPartialVerseHighlightsBatch(slices, hex, name)
                 },
-                onRemovePartialHighlightRange = { verseNum, startIdx, endIdx ->
-                    viewModel.removePartialVerseHighlightRange(verseNum, startIdx, endIdx)
-                },
-                onDeletePartialHighlightById = { id ->
-                    viewModel.deletePartialHighlightById(id)
-                },
-                onClearVersePartialHighlights = { verseNum ->
-                    viewModel.clearVersePartialHighlights(verseNum)
-                },
-                onDismissFragmentHighlighter = {
-                    viewModel.closeFragmentHighlighter()
+                onRemovePartialHighlightRangesBatch = { slices ->
+                    viewModel.removePartialVerseHighlightRangesBatch(slices)
                 },
                 isChapterCompleted = uiState.currentBookChaptersProgress[uiState.selectedChapter]?.isCompleted == true,
                 onToggleChapterCompleted = { viewModel.toggleChapterCompleted() },
                 onVerseClick = { verse -> viewModel.openVerseActions(verse) },
                 onNextChapter = { viewModel.nextChapter() },
                 onPrevChapter = { viewModel.prevChapter() },
-                modifier = Modifier.padding(paddingValues)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .consumeWindowInsets(paddingValues)
             )
         }
     }
@@ -470,7 +476,14 @@ fun BibleApp(viewModel: BibleViewModel, updateService: GitHubUpdateService) {
             partialHighlights = uiState.partialHighlights[verse.number] ?: emptyList(),
             onSetHighlight = { hex, name -> viewModel.setVerseHighlight(verse.number, hex, name) },
             onRemoveHighlight = { viewModel.removeVerseHighlight(verse.number) },
-            onStartFragmentHighlight = { viewModel.openFragmentHighlighter(verse) },
+            onStartFragmentHighlight = {
+                val hint = when (uiState.appLanguage) {
+                    "pl" -> "Przytrzymaj palec na tekście i przeciągnij uchwyty, aby zaznaczyć fragment i wybrać kolor"
+                    "de" -> "Text gedrückt halten und Griffe ziehen, um ein Fragment zu markieren"
+                    else -> "Long-press text and drag handles to select a fragment and pick a color"
+                }
+                viewModel.showToast(hint)
+            },
             onDeletePartialHighlight = { id -> viewModel.deletePartialHighlightById(id) },
             onClearPartialHighlights = { viewModel.clearVersePartialHighlights(verse.number) },
             onAddNote = { viewModel.startEditingNote(verse) },
@@ -494,6 +507,8 @@ fun BibleApp(viewModel: BibleViewModel, updateService: GitHubUpdateService) {
             comparedVerses = uiState.comparedVerses,
             allTranslations = uiState.translations,
             targetTranslations = uiState.comparisonTargetTranslations,
+            verseHighlightsByTranslation = uiState.chapterVerseHighlightsByTranslation,
+            partialHighlightsByTranslation = uiState.chapterPartialHighlightsByTranslation,
             showDifferences = uiState.showDifferences,
             diffMode = uiState.diffMode,
             isLoading = uiState.isComparingVerse,

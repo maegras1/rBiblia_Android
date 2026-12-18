@@ -7,7 +7,7 @@ import androidx.room.PrimaryKey
 @Entity(
     tableName = "verse_partial_highlights",
     indices = [
-        Index(value = ["bookId", "chapter", "verseNumber"])
+        Index(value = ["bookId", "chapter", "verseNumber", "translationId"])
     ]
 )
 data class PartialHighlightEntity(
@@ -20,6 +20,6 @@ data class PartialHighlightEntity(
     val endIndex: Int,
     val colorHex: String,
     val colorName: String = "yellow",
-    val translationId: String? = null,
+    val translationId: String = "",
     val timestamp: Long = System.currentTimeMillis()
 )

@@ -1,12 +1,14 @@
 package com.example.data.model
 
+import java.util.concurrent.ConcurrentHashMap
+
 object BookCatalog {
 
-    // Overrides fetched dynamically from /api/{language}/book
-    private val dynamicBookOverrides = mutableMapOf<String, MutableMap<String, Pair<String, String>>>()
+    // Thread-safe overrides fetched dynamically from /api/{language}/book
+    private val dynamicBookOverrides = ConcurrentHashMap<String, ConcurrentHashMap<String, Pair<String, String>>>()
 
     fun updateBooksFromApi(language: String, apiBooks: Map<String, Pair<String, String>>) {
-        val langMap = dynamicBookOverrides.getOrPut(language.lowercase()) { mutableMapOf() }
+        val langMap = dynamicBookOverrides.computeIfAbsent(language.lowercase()) { ConcurrentHashMap() }
         langMap.putAll(apiBooks)
     }
 

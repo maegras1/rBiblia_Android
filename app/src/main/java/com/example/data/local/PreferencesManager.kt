@@ -100,6 +100,9 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putBoolean("legacy_db_migrated_v5", value).apply()
 
     var bookSelectorViewMode: String
-        get() = prefs.getString("book_selector_view_mode", "CARDS") ?: "CARDS"
-        set(value) = prefs.edit().putString("book_selector_view_mode", value).apply()
+        get() = when (prefs.getString("book_selector_view_mode", "CARDS")) {
+            "LIST" -> "LIST"
+            else -> "CARDS"
+        }
+        set(value) = prefs.edit().putString("book_selector_view_mode", if (value == "LIST") "LIST" else "CARDS").apply()
 }

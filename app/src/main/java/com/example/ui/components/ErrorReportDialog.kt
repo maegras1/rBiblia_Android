@@ -141,10 +141,12 @@ fun ErrorReportDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
+                val isEmailValid = email.isBlank() || android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
+
                 // Name
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { if (it.length <= 120) name = it },
                     label = { Text(Strings.get("reporter_name", currentLanguage)) },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
@@ -156,8 +158,9 @@ fun ErrorReportDialog(
                 // Email
                 OutlinedTextField(
                     value = email,
-                    onValueChange = { email = it },
+                    onValueChange = { if (it.length <= 180) email = it },
                     label = { Text(Strings.get("reporter_email", currentLanguage)) },
+                    isError = email.isNotBlank() && !isEmailValid,
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -168,7 +171,7 @@ fun ErrorReportDialog(
                 // Suggested Correction
                 OutlinedTextField(
                     value = content,
-                    onValueChange = { content = it },
+                    onValueChange = { if (it.length <= 4000) content = it },
                     label = { Text(Strings.get("suggested_text", currentLanguage)) },
                     minLines = 3,
                     shape = RoundedCornerShape(10.dp),
@@ -180,7 +183,7 @@ fun ErrorReportDialog(
                 // Notes / Comment
                 OutlinedTextField(
                     value = notes,
-                    onValueChange = { notes = it },
+                    onValueChange = { if (it.length <= 2000) notes = it },
                     label = { Text(Strings.get("report_comment", currentLanguage)) },
                     minLines = 2,
                     shape = RoundedCornerShape(10.dp),
@@ -208,9 +211,9 @@ fun ErrorReportDialog(
 
                     Button(
                         onClick = {
-                            onSubmit(name, email, notes, content, errorType)
+                            onSubmit(name.trim(), email.trim(), notes.trim(), content.trim(), errorType)
                         },
-                        enabled = name.isNotBlank() && email.isNotBlank() && content.isNotBlank() && !isSubmitting,
+                        enabled = name.isNotBlank() && email.isNotBlank() && isEmailValid && content.isNotBlank() && !isSubmitting,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("submit_report_button")

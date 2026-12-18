@@ -19,8 +19,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -33,7 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
@@ -157,9 +156,14 @@ fun BookSelectorDialog(
         filteredBooks.groupBy { it.category }
     }
 
+    val effectiveViewMode = if (viewMode == "LIST") "LIST" else "CARDS"
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         BackHandler(enabled = currentStep != SelectorStep.BOOK) {
             currentStep = when (currentStep) {
@@ -172,7 +176,7 @@ fun BookSelectorDialog(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding()
+                .safeDrawingPadding()
                 .padding(horizontal = 12.dp, vertical = 14.dp),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -240,7 +244,7 @@ fun BookSelectorDialog(
                     // View Density Switcher (only shown on BOOK step)
                     if (currentStep == SelectorStep.BOOK) {
                         ViewDensitySwitcher(
-                            currentMode = viewMode,
+                            currentMode = effectiveViewMode,
                             currentLanguage = currentLanguage,
                             onModeSelected = onViewModeChange
                         )
@@ -419,11 +423,11 @@ fun BookSelectorDialog(
                                     }
                                 }
 
-                                // Render according to selected density mode (Point 2 & Point 3)
-                                val gridColumns = when (viewMode) {
-                                    "COMPACT" -> GridCells.Adaptive(minSize = 60.dp)
-                                    "LIST" -> GridCells.Fixed(1)
-                                    else -> GridCells.Adaptive(minSize = 102.dp)
+                                // Render according to selected density mode (CARDS or LIST)
+                                val gridColumns = if (effectiveViewMode == "LIST") {
+                                    GridCells.Fixed(1)
+                                } else {
+                                    GridCells.Adaptive(minSize = 102.dp)
                                 }
 
                                 LazyVerticalGrid(
@@ -433,8 +437,7 @@ fun BookSelectorDialog(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    if (viewMode == "COMPACT" || searchQuery.isNotEmpty()) {
-                                        // In COMPACT 5x mode, show all books without section header breaks so the entire NT/OT fits on 1 screen
+                                    if (searchQuery.isNotEmpty()) {
                                         items(
                                             items = filteredBooks,
                                             key = { it.id }
@@ -443,13 +446,13 @@ fun BookSelectorDialog(
                                                 book = book,
                                                 isSelected = book.id == currentBook.id,
                                                 bookProgress = bookProgressMap[book.id],
-                                                viewMode = viewMode,
+                                                viewMode = effectiveViewMode,
                                                 currentLanguage = currentLanguage,
                                                 onClick = { handleBookClick(book) }
                                             )
                                         }
                                     } else {
-                                        // In CARDS (3x) and LIST modes, group by Literary Category with colored section headers
+                                        // Group by Literary Category with colored section headers
                                         groupedBooks.forEach { (category, booksInCategory) ->
                                             item(
                                                 key = "header_${category.name}",
@@ -469,7 +472,7 @@ fun BookSelectorDialog(
                                                     book = book,
                                                     isSelected = book.id == currentBook.id,
                                                     bookProgress = bookProgressMap[book.id],
-                                                    viewMode = viewMode,
+                                                    viewMode = effectiveViewMode,
                                                     currentLanguage = currentLanguage,
                                                     onClick = { handleBookClick(book) }
                                                 )
@@ -758,7 +761,6 @@ private fun ViewDensitySwitcher(
             modifier = Modifier.padding(2.dp)
         ) {
             val modes = listOf(
-                Triple("COMPACT", Icons.Default.Apps, Strings.get("view_compact", currentLanguage)),
                 Triple("CARDS", Icons.Default.GridView, Strings.get("view_cards", currentLanguage)),
                 Triple("LIST", Icons.AutoMirrored.Filled.ViewList, Strings.get("view_list", currentLanguage))
             )
@@ -774,13 +776,13 @@ private fun ViewDensitySwitcher(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = label,
                             tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -847,65 +849,6 @@ private fun BookGridItem(
     val progressFraction = (completedCount.toFloat() / book.chapterCount.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
 
     when (viewMode) {
-        "COMPACT" -> {
-            // 5-Column Compact Sigla Tile (fits entire NT or OT on screen without scrolling)
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isSelected) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                    }
-                ),
-                border = BorderStroke(
-                    width = if (isSelected) 1.5.dp else 1.dp,
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else accent.copy(alpha = 0.45f)
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .testTag("book_item_${book.id}")
-                    .clickable(onClick = onClick)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // Top Category Accent Bar
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .background(accent)
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = book.sigla,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                        )
-                        if (hasProgress) {
-                            Spacer(modifier = Modifier.height(3.dp))
-                            LinearProgressIndicator(
-                                progress = { progressFraction },
-                                modifier = Modifier
-                                    .fillMaxWidth(0.75f)
-                                    .height(2.5.dp),
-                                color = accent,
-                                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         "LIST" -> {
             // 1-Column Detailed Row with Sigla badge, full name, category label & progress bar
             Card(

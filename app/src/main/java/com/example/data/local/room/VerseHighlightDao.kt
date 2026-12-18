@@ -32,8 +32,9 @@ interface VerseHighlightDao {
     @Query("""
         DELETE FROM verse_highlights 
         WHERE bookId = :bookId AND chapter = :chapter AND verseNumber = :verseNumber
+          AND (LOWER(translationId) = LOWER(:translationId) OR translationId = '')
     """)
-    fun removeHighlight(bookId: String, chapter: Int, verseNumber: Int): Int
+    fun removeHighlight(bookId: String, chapter: Int, verseNumber: Int, translationId: String): Int
 
     @Query("DELETE FROM verse_highlights WHERE id = :id")
     fun deleteById(id: Long): Int
@@ -56,9 +57,10 @@ interface VerseHighlightDao {
     @Query("""
         SELECT * FROM verse_partial_highlights 
         WHERE bookId = :bookId AND chapter = :chapter AND verseNumber = :verseNumber
+          AND (LOWER(translationId) = LOWER(:translationId) OR translationId = '')
         ORDER BY startIndex ASC
     """)
-    fun getPartialHighlightsForVerse(bookId: String, chapter: Int, verseNumber: Int): List<PartialHighlightEntity>
+    fun getPartialHighlightsForVerse(bookId: String, chapter: Int, verseNumber: Int, translationId: String): List<PartialHighlightEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun insertPartialHighlight(item: PartialHighlightEntity): Long
@@ -69,8 +71,9 @@ interface VerseHighlightDao {
     @Query("""
         DELETE FROM verse_partial_highlights 
         WHERE bookId = :bookId AND chapter = :chapter AND verseNumber = :verseNumber
+          AND (LOWER(translationId) = LOWER(:translationId) OR translationId = '')
     """)
-    fun removePartialHighlightsForVerse(bookId: String, chapter: Int, verseNumber: Int): Int
+    fun removePartialHighlightsForVerse(bookId: String, chapter: Int, verseNumber: Int, translationId: String): Int
 
     @Query("DELETE FROM verse_partial_highlights")
     fun clearAllPartialHighlights(): Int

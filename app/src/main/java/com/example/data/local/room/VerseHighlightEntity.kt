@@ -7,7 +7,7 @@ import androidx.room.PrimaryKey
 @Entity(
     tableName = "verse_highlights",
     indices = [
-        Index(value = ["bookId", "chapter", "verseNumber"], unique = true)
+        Index(value = ["bookId", "chapter", "verseNumber", "translationId"], unique = true)
     ]
 )
 data class VerseHighlightEntity(
@@ -18,6 +18,6 @@ data class VerseHighlightEntity(
     val verseNumber: Int,
     val colorHex: String,
     val colorName: String = "yellow",
-    val translationId: String? = null,
+    val translationId: String = "",
     val timestamp: Long = System.currentTimeMillis()
 )

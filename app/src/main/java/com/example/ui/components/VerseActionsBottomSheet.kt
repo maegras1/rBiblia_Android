@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -55,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.room.PartialHighlightEntity
 import com.example.data.model.BookInfo
 import com.example.data.model.Verse
+import com.example.ui.theme.HighlightColors
 import com.example.ui.util.Strings
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,15 +82,6 @@ fun VerseActionsBottomSheet(
     onDismiss: () -> Unit
 ) {
     val clipboardManager: ClipboardManager = LocalClipboardManager.current
-
-    val highlightColors = listOf(
-        Triple("#FFF59D", "yellow", Color(0xFFFFF59D)),
-        Triple("#A5D6A7", "green", Color(0xFFA5D6A7)),
-        Triple("#90CAF9", "blue", Color(0xFF90CAF9)),
-        Triple("#F48FB1", "pink", Color(0xFFF48FB1)),
-        Triple("#FFE082", "orange", Color(0xFFFFE082)),
-        Triple("#CE93D8", "purple", Color(0xFFCE93D8))
-    )
 
     val previewAnnotated = buildAnnotatedString {
         append(verse.text)
@@ -177,30 +173,37 @@ fun VerseActionsBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    highlightColors.forEach { (hex, name, color) ->
-                        val isSelected = currentHighlightColorHex.equals(hex, ignoreCase = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    HighlightColors.forEach { option ->
+                        val isSelected = currentHighlightColorHex.equals(option.hex, ignoreCase = true)
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(color)
-                                .border(
-                                    width = if (isSelected) 3.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.25f),
-                                    shape = CircleShape
-                                )
-                                .testTag("highlight_color_$name")
-                                .clickable { onSetHighlight(hex, name) },
+                                .minimumInteractiveComponentSize()
+                                .semantics { contentDescription = option.name }
+                                .testTag("highlight_color_${option.id}")
+                                .clickable(role = Role.Button) { onSetHighlight(option.hex, option.id) },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = Color.DarkGray,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(option.color)
+                                    .border(
+                                        width = if (isSelected) 3.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.25f),
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = Color.DarkGray,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }

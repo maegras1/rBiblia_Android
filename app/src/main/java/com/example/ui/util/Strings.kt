@@ -60,6 +60,7 @@ object Strings {
         "type_missing" to "Brakujący fragment",
         "type_punct" to "Błąd interpunkcyjny",
         "type_typo" to "Literówka / błąd ortograficzny",
+        "verse" to "Werset",
         "verse_layout" to "Układ tekstu",
         "verse_numbers" to "Numery wersetów",
         "zen_mode" to "Tryb Zen (pełny ekran)",
@@ -116,7 +117,16 @@ object Strings {
         "view_list" to "Lista",
         "chapters_short" to "rozdz.",
         "back_to_books" to "Wróć do ksiąg",
-        "back_to_chapters" to "Wróć do rozdziałów"
+        "back_to_chapters" to "Wróć do rozdziałów",
+        "settings_tab_reading" to "Czytanie",
+        "settings_tab_appearance" to "Wygląd",
+        "settings_tab_compare" to "Porównanie",
+        "settings_tab_data" to "Dane",
+        "settings_typography" to "Typografia",
+        "settings_reading_layout" to "Układ i tryb czytania",
+        "settings_preview" to "Podgląd na żywo",
+        "settings_diff_loose_desc" to "Wyróżnia różniące się słowa niezależnie od ich kolejności",
+        "settings_diff_strict_desc" to "Uwzględnia dokładną kolejność słów między przekładami"
     )
 
     private val en = mapOf(
@@ -178,6 +188,7 @@ object Strings {
         "type_missing" to "Missing Text",
         "type_punct" to "Punctuation Error",
         "type_typo" to "Typo / Spelling",
+        "verse" to "Verse",
         "verse_layout" to "Verse Layout",
         "verse_numbers" to "Verse Numbers",
         "zen_mode" to "Zen Mode",
@@ -234,7 +245,16 @@ object Strings {
         "view_list" to "List",
         "chapters_short" to "ch.",
         "back_to_books" to "Back to books",
-        "back_to_chapters" to "Back to chapters"
+        "back_to_chapters" to "Back to chapters",
+        "settings_tab_reading" to "Reading",
+        "settings_tab_appearance" to "Look",
+        "settings_tab_compare" to "Compare",
+        "settings_tab_data" to "Data",
+        "settings_typography" to "Typography",
+        "settings_reading_layout" to "Reading Layout",
+        "settings_preview" to "Live Preview",
+        "settings_diff_loose_desc" to "Highlights differing words regardless of word order",
+        "settings_diff_strict_desc" to "Respects exact word order when comparing translations"
     )
 
     private val de = mapOf(
@@ -296,6 +316,7 @@ object Strings {
         "type_missing" to "Fehlender Text",
         "type_punct" to "Satzzeichenfehler",
         "type_typo" to "Tippfehler",
+        "verse" to "Vers",
         "verse_layout" to "Textanordnung",
         "verse_numbers" to "Versnummern",
         "zen_mode" to "Zen-Modus",
@@ -352,7 +373,16 @@ object Strings {
         "view_list" to "Liste",
         "chapters_short" to "Kap.",
         "back_to_books" to "Zurück zu Büchern",
-        "back_to_chapters" to "Zurück zu Kapiteln"
+        "back_to_chapters" to "Zurück zu Kapiteln",
+        "settings_tab_reading" to "Lesen",
+        "settings_tab_appearance" to "Design",
+        "settings_tab_compare" to "Vergleich",
+        "settings_tab_data" to "Daten",
+        "settings_typography" to "Typografie",
+        "settings_reading_layout" to "Leselayout",
+        "settings_preview" to "Live-Vorschau",
+        "settings_diff_loose_desc" to "Hebt abweichende Wörter unabhängig von der Reihenfolge hervor",
+        "settings_diff_strict_desc" to "Berücksichtigt die genaue Wortreihenfolge im Vergleich"
     )
 
     fun get(key: String, language: String): String {

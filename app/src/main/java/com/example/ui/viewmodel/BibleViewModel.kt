@@ -67,6 +67,10 @@ data class BibleUiState(
     val highlightedVerse: Int? = null,
     val verseHighlights: Map<Int, String> = emptyMap(),
     val partialHighlights: Map<Int, List<PartialHighlightEntity>> = emptyMap(),
+    val parallelVerseHighlights: Map<Int, String> = emptyMap(),
+    val parallelPartialHighlights: Map<Int, List<PartialHighlightEntity>> = emptyMap(),
+    val chapterVerseHighlightsByTranslation: Map<String, Map<Int, String>> = emptyMap(),
+    val chapterPartialHighlightsByTranslation: Map<String, Map<Int, List<PartialHighlightEntity>>> = emptyMap(),
     val activeVerseForActions: Verse? = null,
     val activeFragmentVerse: Verse? = null,
     val compareVerseNumber: Int? = null,
@@ -319,19 +323,76 @@ class BibleViewModel(
     private var parallelLoadJob: Job? = null
     private var comparisonJob: Job? = null
 
+    private fun resolveVerseHighlightsForTranslation(
+        byTranslation: Map<String, Map<Int, String>>,
+        translationId: String?
+    ): Map<Int, String> {
+        val key = translationId?.trim()?.lowercase().orEmpty()
+        val legacy = byTranslation[""].orEmpty()
+        val specific = if (key.isNotEmpty()) byTranslation[key].orEmpty() else emptyMap()
+        return if (legacy.isEmpty()) specific else legacy + specific
+    }
+
+    private fun resolvePartialHighlightsForTranslation(
+        byTranslation: Map<String, Map<Int, List<PartialHighlightEntity>>>,
+        translationId: String?
+    ): Map<Int, List<PartialHighlightEntity>> {
+        val key = translationId?.trim()?.lowercase().orEmpty()
+        val legacy = byTranslation[""].orEmpty()
+        val specific = if (key.isNotEmpty()) byTranslation[key].orEmpty() else emptyMap()
+        if (legacy.isEmpty()) return specific
+        if (specific.isEmpty()) return legacy
+        val merged = legacy.toMutableMap()
+        for ((verseNum, items) in specific) {
+            merged[verseNum] = (merged[verseNum].orEmpty() + items).sortedBy { it.startIndex }
+        }
+        return merged
+    }
+
+    private fun BibleUiState.withResolvedHighlights(): BibleUiState {
+        return copy(
+            verseHighlights = resolveVerseHighlightsForTranslation(
+                chapterVerseHighlightsByTranslation,
+                selectedTranslation?.id
+            ),
+            partialHighlights = resolvePartialHighlightsForTranslation(
+                chapterPartialHighlightsByTranslation,
+                selectedTranslation?.id
+            ),
+            parallelVerseHighlights = resolveVerseHighlightsForTranslation(
+                chapterVerseHighlightsByTranslation,
+                parallelTranslation?.id
+            ),
+            parallelPartialHighlights = resolvePartialHighlightsForTranslation(
+                chapterPartialHighlightsByTranslation,
+                parallelTranslation?.id
+            )
+        )
+    }
+
     private fun observeVerseHighlights(bookId: String, chapter: Int) {
         highlightsJob?.cancel()
         highlightsJob = viewModelScope.launch {
             repository.getVerseHighlightsFlow(bookId, chapter).collect { list ->
-                val map = list.associate { it.verseNumber to it.colorHex }
-                _uiState.update { it.copy(verseHighlights = map) }
+                val byTranslation = list
+                    .groupBy { it.translationId.trim().lowercase() }
+                    .mapValues { (_, items) -> items.associate { it.verseNumber to it.colorHex } }
+                _uiState.update {
+                    it.copy(chapterVerseHighlightsByTranslation = byTranslation)
+                        .withResolvedHighlights()
+                }
             }
         }
         partialHighlightsJob?.cancel()
         partialHighlightsJob = viewModelScope.launch {
             repository.getPartialHighlightsFlow(bookId, chapter).collect { list ->
-                val grouped = list.groupBy { it.verseNumber }
-                _uiState.update { it.copy(partialHighlights = grouped) }
+                val byTranslation = list
+                    .groupBy { it.translationId.trim().lowercase() }
+                    .mapValues { (_, items) -> items.groupBy { it.verseNumber } }
+                _uiState.update {
+                    it.copy(chapterPartialHighlightsByTranslation = byTranslation)
+                        .withResolvedHighlights()
+                }
             }
         }
     }
@@ -417,7 +478,7 @@ class BibleViewModel(
                 val parallel = _uiState.value.translations.find {
                     it.language == _uiState.value.appLanguage && it.id != currentTransId
                 } ?: _uiState.value.translations.firstOrNull { it.id != currentTransId }
-                _uiState.update { it.copy(parallelTranslation = parallel) }
+                _uiState.update { it.copy(parallelTranslation = parallel).withResolvedHighlights() }
                 if (parallel != null) {
                     repository.preferences.parallelTranslation = parallel.id
                 }
@@ -428,7 +489,7 @@ class BibleViewModel(
 
     fun selectParallelTranslation(translation: Translation) {
         repository.preferences.parallelTranslation = translation.id
-        _uiState.update { it.copy(parallelTranslation = translation) }
+        _uiState.update { it.copy(parallelTranslation = translation).withResolvedHighlights() }
         loadParallelVerses()
     }
 
@@ -448,7 +509,7 @@ class BibleViewModel(
                 parallelTranslation = t1,
                 verses = v2,
                 parallelVerses = v1
-            )
+            ).withResolvedHighlights()
         }
     }
 
@@ -489,7 +550,7 @@ class BibleViewModel(
 
     fun selectTranslation(translation: Translation) {
         repository.preferences.selectedTranslation = translation.id
-        _uiState.update { it.copy(selectedTranslation = translation) }
+        _uiState.update { it.copy(selectedTranslation = translation).withResolvedHighlights() }
         viewModelScope.launch {
             val currentBookId = _uiState.value.selectedBook.id
             val (resolvedBookId, resolvedChapter) = resolveBookForTranslation(translation.id, currentBookId)
@@ -594,7 +655,8 @@ class BibleViewModel(
             repository.removeVerseHighlight(
                 bookId = state.selectedBook.id,
                 chapter = state.selectedChapter,
-                verseNumber = verseNumber
+                verseNumber = verseNumber,
+                translationId = state.selectedTranslation?.id
             )
         }
     }
@@ -633,8 +695,51 @@ class BibleViewModel(
                 chapter = state.selectedChapter,
                 verseNumber = verseNumber,
                 startIndex = startIndex,
-                endIndex = endIndex
+                endIndex = endIndex,
+                translationId = state.selectedTranslation?.id
             )
+        }
+    }
+
+    fun setPartialVerseHighlightsBatch(
+        slices: List<Triple<Int, Int, Int>>,
+        colorHex: String,
+        colorName: String = "yellow"
+    ) {
+        if (slices.isEmpty()) return
+        val state = _uiState.value
+        viewModelScope.launch {
+            for ((verseNumber, startIndex, endIndex) in slices) {
+                repository.savePartialHighlight(
+                    bookId = state.selectedBook.id,
+                    chapter = state.selectedChapter,
+                    verseNumber = verseNumber,
+                    startIndex = startIndex,
+                    endIndex = endIndex,
+                    colorHex = colorHex,
+                    colorName = colorName,
+                    translationId = state.selectedTranslation?.id
+                )
+            }
+        }
+    }
+
+    fun removePartialVerseHighlightRangesBatch(
+        slices: List<Triple<Int, Int, Int>>
+    ) {
+        if (slices.isEmpty()) return
+        val state = _uiState.value
+        viewModelScope.launch {
+            for ((verseNumber, startIndex, endIndex) in slices) {
+                repository.removePartialHighlightRange(
+                    bookId = state.selectedBook.id,
+                    chapter = state.selectedChapter,
+                    verseNumber = verseNumber,
+                    startIndex = startIndex,
+                    endIndex = endIndex,
+                    translationId = state.selectedTranslation?.id
+                )
+            }
         }
     }
 
@@ -650,9 +755,14 @@ class BibleViewModel(
             repository.clearVersePartialHighlights(
                 bookId = state.selectedBook.id,
                 chapter = state.selectedChapter,
-                verseNumber = verseNumber
+                verseNumber = verseNumber,
+                translationId = state.selectedTranslation?.id
             )
         }
+    }
+
+    fun showToast(message: String) {
+        _uiState.update { it.copy(toastMessage = message) }
     }
 
     fun toggleChapterCompleted(bookId: String = _uiState.value.selectedBook.id, chapter: Int = _uiState.value.selectedChapter) {
@@ -993,20 +1103,27 @@ class BibleViewModel(
         }
     }
 
+    private fun escapeXml(str: String): String {
+        return str
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
+    }
+
     fun exportNotesXml(): String {
         val notes = _uiState.value.allNotes
         val sb = StringBuilder()
         sb.append("<notes>\n")
         val grouped = notes.groupBy { if (it.isGlobal || it.translationId.isNullOrBlank()) "_global" else it.translationId }
         for ((transId, nList) in grouped) {
-            sb.append("  <translation id=\"$transId\">\n")
+            val safeTransId = escapeXml(transId)
+            sb.append("  <translation id=\"$safeTransId\">\n")
             for (note in nList) {
-                val escaped = note.content
-                    .replace("&", "&amp;")
-                    .replace("<", "&lt;")
-                    .replace(">", "&gt;")
-                    .replace("\"", "&quot;")
-                sb.append("    <note book=\"${note.bookId}\" chapter=\"${note.chapterId}\" verse=\"${note.verseId}\">$escaped</note>\n")
+                val safeBookId = escapeXml(note.bookId)
+                val escaped = escapeXml(note.content)
+                sb.append("    <note book=\"$safeBookId\" chapter=\"${note.chapterId}\" verse=\"${note.verseId}\">$escaped</note>\n")
             }
             sb.append("  </translation>\n")
         }
@@ -1046,12 +1163,20 @@ class BibleViewModel(
 
     private fun parseNotesXmlSafely(xml: String): List<VerseNote> {
         val result = mutableListOf<VerseNote>()
+        // Reject DOCTYPE / ENTITY declarations upfront to block XXE and entity expansion attacks
+        if (xml.contains("<!DOCTYPE", ignoreCase = true) || xml.contains("<!ENTITY", ignoreCase = true)) {
+            return emptyList()
+        }
         val validBookIds = BookCatalog.getAllBooks("pl").map { it.id }.toSet()
+        val idRegex = Regex("^[a-zA-Z0-9_\\-]{1,32}$")
         try {
             val factory = XmlPullParserFactory.newInstance().apply {
                 isNamespaceAware = false
                 try {
                     setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+                } catch (_: Exception) {}
+                try {
+                    setFeature(XmlPullParser.FEATURE_VALIDATION, false)
                 } catch (_: Exception) {}
             }
             val parser = factory.newPullParser()
@@ -1075,8 +1200,13 @@ class BibleViewModel(
                         currentTag = parser.name ?: ""
                         when (currentTag) {
                             "translation" -> {
-                                val idAttr = parser.getAttributeValue(null, "id")?.trim().orEmpty()
-                                currentTranslationId = if (idAttr == "_global" || idAttr.isBlank()) null else idAttr
+                                if (inLegacyNote) {
+                                    val rawLegacyTrans = parser.nextText().trim()
+                                    legacyTrans = if (idRegex.matches(rawLegacyTrans)) rawLegacyTrans else ""
+                                } else {
+                                    val idAttr = parser.getAttributeValue(null, "id")?.trim().orEmpty()
+                                    currentTranslationId = if (idAttr == "_global" || idAttr.isBlank() || !idRegex.matches(idAttr)) null else idAttr
+                                }
                             }
                             "note" -> {
                                 val bookAttr = parser.getAttributeValue(null, "book")?.trim()
@@ -1085,7 +1215,7 @@ class BibleViewModel(
                                 if (bookAttr != null && chapterAttr != null && verseAttr != null) {
                                     // Format 1: <note book="gen" chapter="1" verse="1">text</note>
                                     val content = parser.nextText().trim().take(10_000)
-                                    val cleanBook = bookAttr.lowercase()
+                                    val cleanBook = bookAttr.lowercase().replace(Regex("[^a-z0-9]"), "")
                                     if (content.isNotBlank() && (validBookIds.contains(cleanBook) || cleanBook.length in 2..6)) {
                                         result.add(
                                             VerseNote(
@@ -1111,10 +1241,15 @@ class BibleViewModel(
                                     legacyContent = ""
                                 }
                             }
-                            "book" -> if (inLegacyNote) legacyBook = parser.nextText().trim().lowercase()
+                            "book" -> if (inLegacyNote) {
+                                legacyBook = parser.nextText().trim().lowercase().replace(Regex("[^a-z0-9]"), "")
+                            }
                             "chapter" -> if (inLegacyNote) legacyChapter = parser.nextText().trim().toIntOrNull() ?: 1
                             "verse" -> if (inLegacyNote) legacyVerse = parser.nextText().trim().toIntOrNull() ?: 1
-                            "translation_id" -> if (inLegacyNote) legacyTrans = parser.nextText().trim()
+                            "translation_id" -> if (inLegacyNote) {
+                                val rawLegacyTrans = parser.nextText().trim()
+                                legacyTrans = if (idRegex.matches(rawLegacyTrans)) rawLegacyTrans else ""
+                            }
                             "is_global" -> if (inLegacyNote) legacyIsGlobal = parser.nextText().trim().toBooleanStrictOrNull() ?: true
                             "timestamp" -> if (inLegacyNote) legacyTimestamp = parser.nextText().trim().toLongOrNull() ?: System.currentTimeMillis()
                             "content" -> if (inLegacyNote) legacyContent = parser.nextText().trim().take(10_000)
@@ -1122,11 +1257,11 @@ class BibleViewModel(
                     }
                     XmlPullParser.END_TAG -> {
                         val endName = parser.name ?: ""
-                        if (endName == "translation") {
+                        if (endName == "translation" && !inLegacyNote) {
                             currentTranslationId = null
                         } else if (endName == "note" && inLegacyNote) {
                             inLegacyNote = false
-                            if (legacyContent.isNotBlank() && legacyBook.isNotBlank()) {
+                            if (legacyContent.isNotBlank() && (validBookIds.contains(legacyBook) || legacyBook.length in 2..6)) {
                                 result.add(
                                     VerseNote(
                                         bookId = legacyBook,
@@ -1407,8 +1542,9 @@ class BibleViewModel(
     }
 
     fun setBookSelectorViewMode(mode: String) {
-        repository.preferences.bookSelectorViewMode = mode
-        _uiState.update { it.copy(bookSelectorViewMode = mode) }
+        val safeMode = if (mode == "LIST") "LIST" else "CARDS"
+        repository.preferences.bookSelectorViewMode = safeMode
+        _uiState.update { it.copy(bookSelectorViewMode = safeMode) }
     }
 
     companion object {

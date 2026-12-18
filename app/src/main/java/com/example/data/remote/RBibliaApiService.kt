@@ -37,13 +37,16 @@ class RBibliaApiService {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
-        .addInterceptor { chain ->
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
             val original = chain.request()
             val builder = original.newBuilder()
                 .header("User-Agent", "rBiblia-Android/1.0")
                 .header("Accept", "application/json")
 
-            // Only attach API credentials if the target host matches our trusted API host
+            // Attach API credentials strictly at network hop level and only for trusted HTTPS API host
             val requestHost = original.url.host.lowercase()
             val apiKey = BuildConfig.RBIBLIA_API_KEY
             if (
@@ -57,8 +60,11 @@ class RBibliaApiService {
                 builder.header("X-API-Key", apiKey)
             }
 
-            val requestWithHeaders = builder.build()
-            var response = chain.proceed(requestWithHeaders)
+            chain.proceed(builder.build())
+        }
+        .addInterceptor { chain ->
+            val request = chain.request()
+            var response = chain.proceed(request)
             if (response.code == 429) {
                 response.close()
                 try {
@@ -66,13 +72,24 @@ class RBibliaApiService {
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }
-                response = chain.proceed(requestWithHeaders)
+                response = chain.proceed(request)
             }
             response
         }
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private fun readBoundedBody(response: okhttp3.Response, maxBytes: Long = 2L * 1024L * 1024L): String? {
+        val body = response.body ?: return null
+        val contentLength = body.contentLength()
+        if (contentLength > maxBytes) return null
+        val source = body.source()
+        source.request(maxBytes + 1)
+        val buffer = source.buffer
+        if (buffer.size > maxBytes) return null
+        return buffer.clone().readUtf8()
+    }
 
     // Thread-safe bounded LRU caches to prevent ConcurrentModificationException and unbounded RAM usage
     private val chapterCache: MutableMap<String, Map<Int, String>> = Collections.synchronizedMap(
@@ -103,7 +120,7 @@ class RBibliaApiService {
         try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext getFallbackTranslations()
-                val body = response.body?.string() ?: return@withContext getFallbackTranslations()
+                val body = readBoundedBody(response) ?: return@withContext getFallbackTranslations()
                 val json = JSONObject(body)
                 val data = json.optJSONArray("data") ?: return@withContext getFallbackTranslations()
 
@@ -135,7 +152,7 @@ class RBibliaApiService {
         try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext emptyMap()
-                val body = response.body?.string() ?: return@withContext emptyMap()
+                val body = readBoundedBody(response) ?: return@withContext emptyMap()
                 val json = JSONObject(body)
                 val data = json.optJSONObject("data") ?: return@withContext emptyMap()
 
@@ -176,7 +193,7 @@ class RBibliaApiService {
         try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext emptyMap()
-                val body = response.body?.string() ?: return@withContext emptyMap()
+                val body = readBoundedBody(response) ?: return@withContext emptyMap()
                 val json = JSONObject(body)
                 val data = json.optJSONObject("data") ?: return@withContext emptyMap()
 
@@ -225,7 +242,7 @@ class RBibliaApiService {
                     }
                     return@withContext getFallbackVerses(bookId, chapterId)
                 }
-                val body = response.body?.string() ?: return@withContext emptyMap()
+                val body = readBoundedBody(response) ?: return@withContext emptyMap()
                 val json = JSONObject(body)
                 val data = json.optJSONObject("data") ?: return@withContext emptyMap()
 
@@ -251,12 +268,15 @@ class RBibliaApiService {
         translationId: String,
         query: String
     ): List<SearchResult> = withContext(Dispatchers.IO) {
-        if (query.trim().length < 2) return@withContext emptyList()
+        val safeLang = sanitizeSegment(language).ifEmpty { "pl" }
+        val safeTrans = sanitizeSegment(translationId)
+        val trimmedQuery = query.trim().take(120)
+        if (trimmedQuery.length < 2 || safeTrans.isEmpty()) return@withContext emptyList()
 
-        val url = "$baseUrl/$language/search"
+        val url = "$baseUrl/$safeLang/search"
         val payload = JSONObject().apply {
-            put("translation", translationId)
-            put("query", query.trim())
+            put("translation", safeTrans)
+            put("query", trimmedQuery)
         }
         val requestBody = payload.toString().toRequestBody(jsonMediaType)
         val request = Request.Builder().url(url).post(requestBody).build()
@@ -264,7 +284,7 @@ class RBibliaApiService {
         try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext emptyList()
-                val body = response.body?.string() ?: return@withContext emptyList()
+                val body = readBoundedBody(response) ?: return@withContext emptyList()
                 val json = JSONObject(body)
                 val data = json.optJSONObject("data") ?: return@withContext emptyList()
                 val resultsArray = data.optJSONArray("results") ?: return@withContext emptyList()
@@ -289,17 +309,18 @@ class RBibliaApiService {
     }
 
     suspend fun submitReport(language: String, report: ErrorReport): Boolean = withContext(Dispatchers.IO) {
-        val url = "$baseUrl/$language/report"
+        val safeLang = sanitizeSegment(language).ifEmpty { "pl" }
+        val url = "$baseUrl/$safeLang/report"
         val payload = JSONObject().apply {
-            put("name", report.name)
-            put("email", report.email)
-            put("notes", report.notes)
-            put("content", report.content)
-            put("original_content", report.originalContent)
-            put("translation", report.translation)
-            put("book", report.book)
-            put("chapter", report.chapter)
-            put("verse", report.verse)
+            put("name", report.name.trim().take(120))
+            put("email", report.email.trim().take(180))
+            put("notes", report.notes.trim().take(2000))
+            put("content", report.content.trim().take(4000))
+            put("original_content", report.originalContent.take(4000))
+            put("translation", sanitizeSegment(report.translation))
+            put("book", sanitizeSegment(report.book))
+            put("chapter", report.chapter.coerceIn(1, 200))
+            put("verse", report.verse.coerceIn(1, 250))
         }
         val requestBody = payload.toString().toRequestBody(jsonMediaType)
         val request = Request.Builder().url(url).post(requestBody).build()

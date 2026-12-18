@@ -15,11 +15,13 @@ import com.example.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -61,17 +63,17 @@ class GitHubUpdateService(private val context: Context) {
             "github.com",
             "api.github.com",
             "objects.githubusercontent.com",
-            "release-assets.githubusercontent.com"
+            "release-assets.githubusercontent.com",
+            "github-releases.githubusercontent.com"
         )
 
         fun isTrustedUpdateUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
-            return runCatching {
-                val uri = Uri.parse(url.trim())
-                val scheme = uri.scheme?.lowercase()
-                val host = uri.host?.lowercase() ?: return false
-                scheme == "https" && (TRUSTED_HOSTS.contains(host) || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com"))
-            }.getOrDefault(false)
+            val parsed = url.trim().toHttpUrlOrNull() ?: return false
+            if (!parsed.isHttps) return false
+            if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+            val host = parsed.host.lowercase()
+            return TRUSTED_HOSTS.contains(host)
         }
 
         fun getEffectiveRepo(): String {
@@ -94,6 +96,10 @@ class GitHubUpdateService(private val context: Context) {
 
     init {
         createNotificationChannel()
+    }
+
+    fun cancel() {
+        serviceScope.cancel()
     }
 
     fun checkForUpdatesAsync(notifySystemNotification: Boolean = true, onComplete: ((UpdateStatus) -> Unit)? = null) {
@@ -131,7 +137,14 @@ class GitHubUpdateService(private val context: Context) {
                     return@withContext UpdateStatus.Error("Błąd serwera GitHub: HTTP ${response.code}")
                 }
 
-                val body = response.body?.string() ?: return@withContext UpdateStatus.Error("Pusta odpowiedź z GitHub")
+                val bodyObj = response.body ?: return@withContext UpdateStatus.Error("Pusta odpowiedź z GitHub")
+                val maxApiBytes = 1L * 1024L * 1024L
+                val source = bodyObj.source()
+                source.request(maxApiBytes + 1)
+                if (source.buffer.size > maxApiBytes) {
+                    return@withContext UpdateStatus.Error("Zbyt duża odpowiedź serwera GitHub")
+                }
+                val body = source.buffer.clone().readUtf8()
                 val json = JSONObject(body)
 
                 val tagName = json.optString("tag_name", "").trim()

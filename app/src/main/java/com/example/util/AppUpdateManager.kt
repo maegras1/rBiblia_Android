@@ -56,11 +56,22 @@ sealed class UpdateCheckResult {
 
 object AppUpdateManager {
 
+    private const val MAX_APK_VERIFY_BYTES: Long = 150L * 1024L * 1024L
+    private const val MAX_API_JSON_BYTES: Long = 1L * 1024L * 1024L
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .addNetworkInterceptor { chain ->
+            val req = chain.request()
+            if (!GitHubUpdateService.isTrustedUpdateUrl(req.url.toString())) {
+                throw SecurityException("Zablokowano przekierowanie na niezaufany host: ${req.url.host}")
+            }
+            chain.proceed(req)
+        }
         .build()
 
     val CURRENT_VERSION: String = BuildConfig.VERSION_NAME
@@ -150,9 +161,27 @@ object AppUpdateManager {
                 val body = response.body ?: return@withContext Result.failure(
                     IllegalStateException("Pusta odpowiedź podczas pobierania pliku APK.")
                 )
+                val declaredLength = body.contentLength()
+                if (declaredLength > MAX_APK_VERIFY_BYTES) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Plik APK przekracza bezpieczny limit rozmiaru (150 MB).")
+                    )
+                }
                 FileOutputStream(tempFile).use { output ->
                     body.byteStream().use { input ->
-                        input.copyTo(output)
+                        val buf = ByteArray(16 * 1024)
+                        var totalRead = 0L
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read == -1) break
+                            totalRead += read
+                            if (totalRead > MAX_APK_VERIFY_BYTES) {
+                                return@withContext Result.failure(
+                                    IllegalStateException("Plik APK przekracza bezpieczny limit rozmiaru (150 MB).")
+                                )
+                            }
+                            output.write(buf, 0, read)
+                        }
                     }
                 }
             }
@@ -232,6 +261,10 @@ object AppUpdateManager {
                 .removePrefix("http://github.com/")
                 .removeSuffix("/")
 
+            if (!cleanRepo.matches(Regex("^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"))) {
+                return@withContext UpdateCheckResult.Error("Nieprawidłowy format repozytorium GitHub.")
+            }
+
             val url = "https://api.github.com/repos/$cleanRepo/releases/latest"
             val request = Request.Builder()
                 .url(url)
@@ -247,7 +280,13 @@ object AppUpdateManager {
                     return@withContext UpdateCheckResult.Error("Błąd serwera GitHub: HTTP ${response.code}")
                 }
 
-                val body = response.body?.string() ?: return@withContext UpdateCheckResult.Error("Pusta odpowiedź z GitHub")
+                val bodyObj = response.body ?: return@withContext UpdateCheckResult.Error("Pusta odpowiedź z GitHub")
+                val source = bodyObj.source()
+                source.request(MAX_API_JSON_BYTES + 1)
+                if (source.buffer.size > MAX_API_JSON_BYTES) {
+                    return@withContext UpdateCheckResult.Error("Odpowiedź serwera GitHub przekracza bezpieczny limit.")
+                }
+                val body = source.buffer.clone().readUtf8()
                 val json = JSONObject(body)
 
                 val tagName = json.optString("tag_name", "").trim()

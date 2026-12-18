@@ -113,7 +113,7 @@ interface CachedVerseDao {
 
     @Query("""
         SELECT * FROM cached_verses
-        WHERE translationId = :translationId AND text LIKE '%' || :query || '%'
+        WHERE translationId = :translationId AND text LIKE '%' || :query || '%' ESCAPE '\'
         ORDER BY bookId ASC, chapterId ASC, verseNumber ASC
         LIMIT :limit
     """)

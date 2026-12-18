@@ -245,17 +245,28 @@ class BibleRepository(
      * Converts a raw user search query into a safe SQLite FTS4 MATCH expression with prefix tokens.
      */
     private fun buildFtsQuery(rawQuery: String): String {
+        val reservedOperators = setOf("AND", "OR", "NOT", "NEAR")
         val tokens = rawQuery
             .trim()
+            .take(120)
             .split(Regex("\\s+"))
             .map { token ->
                 // Keep letters and digits (including Polish/German diacritics)
                 token.replace(Regex("[^\\p{L}\\p{N}]"), "")
             }
-            .filter { it.length >= 2 }
+            .filter { it.length >= 2 && !reservedOperators.contains(it.uppercase()) }
+            .take(8)
 
         if (tokens.isEmpty()) return ""
         return tokens.joinToString(" ") { "$it*" }
+    }
+
+    private fun escapeLikeQuery(rawQuery: String): String {
+        return rawQuery.trim()
+            .take(120)
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
     }
 
     /**
@@ -329,10 +340,15 @@ class BibleRepository(
         val finalEntities = if (ftsMatches.isNotEmpty()) {
             ftsMatches
         } else {
-            try {
-                dao.searchVersesLike(translationId, query.trim(), limit = 250)
-            } catch (_: Exception) {
+            val escapedLike = escapeLikeQuery(query)
+            if (escapedLike.isEmpty()) {
                 emptyList()
+            } else {
+                try {
+                    dao.searchVersesLike(translationId, escapedLike, limit = 250)
+                } catch (_: Exception) {
+                    emptyList()
+                }
             }
         }
 
@@ -534,13 +550,14 @@ class BibleRepository(
         colorName: String = "yellow",
         translationId: String? = null
     ) = withContext(Dispatchers.IO) {
+        val normalizedTransId = translationId?.trim()?.lowercase().orEmpty()
         val entity = VerseHighlightEntity(
             bookId = bookId,
             chapter = chapter,
             verseNumber = verseNumber,
             colorHex = colorHex,
             colorName = colorName,
-            translationId = translationId,
+            translationId = normalizedTransId,
             timestamp = System.currentTimeMillis()
         )
         roomDb.verseHighlightDao().setHighlight(entity)
@@ -549,9 +566,11 @@ class BibleRepository(
     suspend fun removeVerseHighlight(
         bookId: String,
         chapter: Int,
-        verseNumber: Int
+        verseNumber: Int,
+        translationId: String? = null
     ) = withContext(Dispatchers.IO) {
-        roomDb.verseHighlightDao().removeHighlight(bookId, chapter, verseNumber)
+        val normalizedTransId = translationId?.trim()?.lowercase().orEmpty()
+        roomDb.verseHighlightDao().removeHighlight(bookId, chapter, verseNumber, normalizedTransId)
     }
 
     suspend fun clearAllHighlights() = withContext(Dispatchers.IO) {
@@ -579,11 +598,12 @@ class BibleRepository(
         val safeEnd = maxOf(startIndex, endIndex)
         if (safeStart >= safeEnd) return@withContext
 
+        val normalizedTransId = translationId?.trim()?.lowercase().orEmpty()
         val dao = roomDb.verseHighlightDao()
-        val existing = dao.getPartialHighlightsForVerse(bookId, chapter, verseNumber)
+        val existing = dao.getPartialHighlightsForVerse(bookId, chapter, verseNumber, normalizedTransId)
         val now = System.currentTimeMillis()
 
-        // Split or remove overlapping highlights so ranges stay clean and non-overlapping
+        // Split or remove overlapping highlights for this translation so ranges stay clean and non-overlapping
         for (item in existing) {
             if (item.endIndex > safeStart && item.startIndex < safeEnd) {
                 dao.deletePartialHighlightById(item.id)
@@ -609,7 +629,7 @@ class BibleRepository(
                 endIndex = safeEnd,
                 colorHex = colorHex,
                 colorName = colorName,
-                translationId = translationId,
+                translationId = normalizedTransId,
                 timestamp = now
             )
         )
@@ -620,14 +640,16 @@ class BibleRepository(
         chapter: Int,
         verseNumber: Int,
         startIndex: Int,
-        endIndex: Int
+        endIndex: Int,
+        translationId: String? = null
     ) = withContext(Dispatchers.IO) {
         val safeStart = minOf(startIndex, endIndex).coerceAtLeast(0)
         val safeEnd = maxOf(startIndex, endIndex)
         if (safeStart >= safeEnd) return@withContext
 
+        val normalizedTransId = translationId?.trim()?.lowercase().orEmpty()
         val dao = roomDb.verseHighlightDao()
-        val existing = dao.getPartialHighlightsForVerse(bookId, chapter, verseNumber)
+        val existing = dao.getPartialHighlightsForVerse(bookId, chapter, verseNumber, normalizedTransId)
         val now = System.currentTimeMillis()
 
         for (item in existing) {
@@ -651,8 +673,14 @@ class BibleRepository(
         roomDb.verseHighlightDao().deletePartialHighlightById(id)
     }
 
-    suspend fun clearVersePartialHighlights(bookId: String, chapter: Int, verseNumber: Int) = withContext(Dispatchers.IO) {
-        roomDb.verseHighlightDao().removePartialHighlightsForVerse(bookId, chapter, verseNumber)
+    suspend fun clearVersePartialHighlights(
+        bookId: String,
+        chapter: Int,
+        verseNumber: Int,
+        translationId: String? = null
+    ) = withContext(Dispatchers.IO) {
+        val normalizedTransId = translationId?.trim()?.lowercase().orEmpty()
+        roomDb.verseHighlightDao().removePartialHighlightsForVerse(bookId, chapter, verseNumber, normalizedTransId)
     }
 
     // --- Reading History (Room Database) ---

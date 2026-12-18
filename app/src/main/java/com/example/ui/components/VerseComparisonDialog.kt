@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -44,19 +44,66 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.local.room.PartialHighlightEntity
 import com.example.data.model.BookInfo
 import com.example.data.model.Translation
 import com.example.ui.util.DiffMode
 import com.example.ui.util.DiffUtil
 import com.example.ui.util.Strings
+
+private fun buildComparedHighlightedText(
+    verseText: String,
+    wholeVerseColorHex: String?,
+    partialHighlights: List<PartialHighlightEntity>,
+    diffAnnotated: AnnotatedString? = null
+): AnnotatedString = buildAnnotatedString {
+    append(verseText)
+    if (!wholeVerseColorHex.isNullOrBlank() && verseText.isNotEmpty()) {
+        val wholeColor = runCatching { Color(android.graphics.Color.parseColor(wholeVerseColorHex)) }.getOrNull()
+        if (wholeColor != null) {
+            addStyle(
+                SpanStyle(background = wholeColor.copy(alpha = 0.34f)),
+                start = 0,
+                end = verseText.length
+            )
+        }
+    }
+    for (ph in partialHighlights) {
+        val s = ph.startIndex.coerceIn(0, verseText.length)
+        val e = ph.endIndex.coerceIn(0, verseText.length)
+        if (s < e) {
+            val phColor = runCatching { Color(android.graphics.Color.parseColor(ph.colorHex)) }.getOrNull()
+            if (phColor != null) {
+                addStyle(
+                    SpanStyle(background = phColor.copy(alpha = 0.46f)),
+                    start = s,
+                    end = e
+                )
+            }
+        }
+    }
+    if (diffAnnotated != null && diffAnnotated.text == verseText) {
+        for (span in diffAnnotated.spanStyles) {
+            val s = span.start.coerceIn(0, verseText.length)
+            val e = span.end.coerceIn(0, verseText.length)
+            if (s < e) {
+                addStyle(span.item, s, e)
+            }
+        }
+    }
+}
 
 @Composable
 fun VerseComparisonDialog(
@@ -68,6 +115,8 @@ fun VerseComparisonDialog(
     comparedVerses: Map<String, String>,
     allTranslations: List<Translation>,
     targetTranslations: List<String> = emptyList(),
+    verseHighlightsByTranslation: Map<String, Map<Int, String>> = emptyMap(),
+    partialHighlightsByTranslation: Map<String, Map<Int, List<PartialHighlightEntity>>> = emptyMap(),
     showDifferences: Boolean = true,
     diffMode: DiffMode = DiffMode.LOOSE,
     isLoading: Boolean = false,
@@ -82,6 +131,19 @@ fun VerseComparisonDialog(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val transMap = remember(allTranslations) { allTranslations.associateBy { it.id } }
+
+    fun wholeHighlightFor(translationId: String): String? {
+        val key = translationId.trim().lowercase()
+        return verseHighlightsByTranslation[key]?.get(verseNumber)
+            ?: verseHighlightsByTranslation[""]?.get(verseNumber)
+    }
+
+    fun partialHighlightsFor(translationId: String): List<PartialHighlightEntity> {
+        val key = translationId.trim().lowercase()
+        val specific = partialHighlightsByTranslation[key]?.get(verseNumber).orEmpty()
+        val legacy = partialHighlightsByTranslation[""]?.get(verseNumber).orEmpty()
+        return if (legacy.isEmpty()) specific else (legacy + specific).sortedBy { it.startIndex }
+    }
 
     var showAddTranslationDialog by remember { mutableStateOf(false) }
     var selectedLangFilter by remember { mutableStateOf(currentLanguage) }
@@ -120,12 +182,15 @@ fun VerseComparisonDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding()
+                .safeDrawingPadding()
                 .padding(horizontal = 12.dp, vertical = 16.dp),
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -286,39 +351,32 @@ fun VerseComparisonDialog(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = MaterialTheme.colorScheme.primary
-                                        ) {
-                                            Text(
-                                                text = baseId.uppercase(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
                                         Text(
                                             text = trans?.name ?: baseId,
                                             style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                         Text(
                                             text = "(${Strings.get("current_translation", currentLanguage)})",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1
                                         )
                                     }
 
                                     IconButton(
                                         onClick = {
-                                            val copyText = "${book.name} $chapter:$verseNumber (${baseId.uppercase()})\n\"$baseText\""
+                                            val copyText = "${book.name} $chapter:$verseNumber (${trans?.name ?: baseId.uppercase()})\n\"$baseText\""
                                             clipboardManager.setText(AnnotatedString(copyText))
-                                        },
-                                        modifier = Modifier.size(32.dp)
+                                        }
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.ContentCopy,
@@ -331,8 +389,19 @@ fun VerseComparisonDialog(
 
                                 Spacer(modifier = Modifier.height(6.dp))
 
+                                val baseDisplayText = if (baseText.isNotBlank()) baseText else if (isLoading) "..." else "—"
+                                val baseAnnotated = if (baseText.isNotBlank()) {
+                                    buildComparedHighlightedText(
+                                        verseText = baseDisplayText,
+                                        wholeVerseColorHex = wholeHighlightFor(baseId),
+                                        partialHighlights = partialHighlightsFor(baseId)
+                                    )
+                                } else {
+                                    AnnotatedString(baseDisplayText)
+                                }
+
                                 Text(
-                                    text = if (baseText.isNotBlank()) baseText else if (isLoading) "..." else "—",
+                                    text = baseAnnotated,
                                     style = MaterialTheme.typography.bodyLarge
                                 )
                             }
@@ -383,24 +452,15 @@ fun VerseComparisonDialog(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                        ) {
-                                            Text(
-                                                text = transId.uppercase(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
                                         Text(
                                             text = trans?.name ?: transId,
                                             style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
 
@@ -408,10 +468,9 @@ fun VerseComparisonDialog(
                                         if (!isNotFound && text != null) {
                                             IconButton(
                                                 onClick = {
-                                                    val copyText = "${book.name} $chapter:$verseNumber (${transId.uppercase()})\n\"$text\""
+                                                    val copyText = "${book.name} $chapter:$verseNumber (${trans?.name ?: transId.uppercase()})\n\"$text\""
                                                     clipboardManager.setText(AnnotatedString(copyText))
-                                                },
-                                                modifier = Modifier.size(32.dp)
+                                                }
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.ContentCopy,
@@ -423,8 +482,7 @@ fun VerseComparisonDialog(
 
                                             if (trans != null) {
                                                 IconButton(
-                                                    onClick = { onSelectTranslation(trans) },
-                                                    modifier = Modifier.size(32.dp)
+                                                    onClick = { onSelectTranslation(trans) }
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.MenuBook,
@@ -437,8 +495,7 @@ fun VerseComparisonDialog(
                                         }
 
                                         IconButton(
-                                            onClick = { onRemoveTranslation(transId) },
-                                            modifier = Modifier.size(32.dp)
+                                            onClick = { onRemoveTranslation(transId) }
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Close,
@@ -488,11 +545,17 @@ fun VerseComparisonDialog(
                                         }
                                     }
                                     text != null -> {
-                                        val displayedText = if (showDifferences && baseText.isNotBlank()) {
+                                        val diffAnnotated = if (showDifferences && baseText.isNotBlank()) {
                                             DiffUtil.highlightDifferences(baseText, text, diffMode)
                                         } else {
-                                            AnnotatedString(text)
+                                            null
                                         }
+                                        val displayedText = buildComparedHighlightedText(
+                                            verseText = text,
+                                            wholeVerseColorHex = wholeHighlightFor(transId),
+                                            partialHighlights = partialHighlightsFor(transId),
+                                            diffAnnotated = diffAnnotated
+                                        )
 
                                         Text(
                                             text = displayedText,

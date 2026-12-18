@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
         CachedTranslationEntity::class,
         PartialHighlightEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class BibleDatabase : RoomDatabase() {
@@ -217,6 +217,68 @@ abstract class BibleDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Rebuild verse_highlights with non-null translationId included in the unique index
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `verse_highlights_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `bookId` TEXT NOT NULL,
+                        `chapter` INTEGER NOT NULL,
+                        `verseNumber` INTEGER NOT NULL,
+                        `colorHex` TEXT NOT NULL,
+                        `colorName` TEXT NOT NULL,
+                        `translationId` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `verse_highlights_new` (`id`, `bookId`, `chapter`, `verseNumber`, `colorHex`, `colorName`, `translationId`, `timestamp`)
+                    SELECT `id`, `bookId`, `chapter`, `verseNumber`, `colorHex`, `colorName`, LOWER(TRIM(COALESCE(`translationId`, ''))), `timestamp`
+                    FROM `verse_highlights`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `verse_highlights`")
+                db.execSQL("ALTER TABLE `verse_highlights_new` RENAME TO `verse_highlights`")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_verse_highlights_bookId_chapter_verseNumber_translationId` ON `verse_highlights` (`bookId`, `chapter`, `verseNumber`, `translationId`)"
+                )
+
+                // Rebuild verse_partial_highlights with non-null translationId included in the index
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `verse_partial_highlights_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `bookId` TEXT NOT NULL,
+                        `chapter` INTEGER NOT NULL,
+                        `verseNumber` INTEGER NOT NULL,
+                        `startIndex` INTEGER NOT NULL,
+                        `endIndex` INTEGER NOT NULL,
+                        `colorHex` TEXT NOT NULL,
+                        `colorName` TEXT NOT NULL,
+                        `translationId` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `verse_partial_highlights_new` (`id`, `bookId`, `chapter`, `verseNumber`, `startIndex`, `endIndex`, `colorHex`, `colorName`, `translationId`, `timestamp`)
+                    SELECT `id`, `bookId`, `chapter`, `verseNumber`, `startIndex`, `endIndex`, `colorHex`, `colorName`, LOWER(TRIM(COALESCE(`translationId`, ''))), `timestamp`
+                    FROM `verse_partial_highlights`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `verse_partial_highlights`")
+                db.execSQL("ALTER TABLE `verse_partial_highlights_new` RENAME TO `verse_partial_highlights`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_verse_partial_highlights_bookId_chapter_verseNumber_translationId` ON `verse_partial_highlights` (`bookId`, `chapter`, `verseNumber`, `translationId`)"
+                )
+            }
+        }
+
         private fun installFtsTriggers(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
@@ -265,7 +327,7 @@ abstract class BibleDatabase : RoomDatabase() {
                     BibleDatabase::class.java,
                     "rbiblia_room_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
@@ -283,7 +345,7 @@ abstract class BibleDatabase : RoomDatabase() {
                             installFtsTriggers(db)
                         }
                     })
-                    .fallbackToDestructiveMigration()
+                    .fallbackToDestructiveMigrationOnDowngrade()
                     .build()
                 INSTANCE = instance
                 instance

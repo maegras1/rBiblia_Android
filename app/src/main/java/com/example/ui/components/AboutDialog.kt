@@ -126,11 +126,20 @@ fun AboutDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Useful Links Buttons
+                val openExternalUrl: (String) -> Unit = { url ->
+                    runCatching {
+                        val parsed = Uri.parse(url)
+                        if (parsed.scheme.equals("https", ignoreCase = true)) {
+                            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(intent)
+                        }
+                    }
+                }
+
                 OutlinedButton(
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://rbiblia.app"))
-                        context.startActivity(intent)
-                    },
+                    onClick = { openExternalUrl("https://rbiblia.app") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("link_website_button")
@@ -143,10 +152,7 @@ fun AboutDialog(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 OutlinedButton(
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://rbiblia.toborek.info"))
-                        context.startActivity(intent)
-                    },
+                    onClick = { openExternalUrl("https://rbiblia.toborek.info") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("link_desktop_button")
@@ -159,10 +165,7 @@ fun AboutDialog(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 OutlinedButton(
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://ewangelia.info/radio/"))
-                        context.startActivity(intent)
-                    },
+                    onClick = { openExternalUrl("https://ewangelia.info/radio/") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("link_radio_button")
